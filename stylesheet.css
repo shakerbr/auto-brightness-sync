@@ -1,0 +1,44 @@
+.quick-slider .icon-button.flat.auto-brightness-toggle {
+    border-radius: 99px !important;
+    background-color: transparent !important;
+    transition-duration: 150ms;
+}
+
+.quick-slider .icon-button.flat.auto-brightness-toggle:hover {
+    background-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Active: Sync Slider mode (solid accent pill) */
+.quick-slider .icon-button.flat.auto-brightness-toggle.auto-brightness-on {
+    background-color: -st-accent-color !important;
+    color: -st-accent-fg-color !important;
+    box-shadow: none !important;
+}
+
+.quick-slider .icon-button.flat.auto-brightness-toggle.auto-brightness-on:hover {
+    background-color: st-lighten(-st-accent-color, 6%) !important;
+    color: -st-accent-fg-color !important;
+}
+
+/* Active: GNOME Native mode in 3-way toggle (distinct accent ring) */
+.quick-slider .icon-button.flat.auto-brightness-toggle.auto-brightness-native {
+    background-color: st-transparentize(-st-accent-color, 0.72) !important;
+    color: -st-accent-fg-color !important;
+    box-shadow: inset 0 0 0 1.5px -st-accent-color !important;
+}
+
+.quick-slider .icon-button.flat.auto-brightness-toggle.auto-brightness-native:hover {
+    background-color: st-transparentize(-st-accent-color, 0.58) !important;
+    color: -st-accent-fg-color !important;
+}
+
+.auto-brightness-tooltip {
+    background-color: rgba(28, 28, 32, 0.94);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.9em;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}

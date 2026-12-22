@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#1c71d8"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <g fill="#ffffff" transform="translate(24, 24) scale(5)">
+    <rect x="7.25" y="0.5" width="1.5" height="2.2" rx="0.75"/>
+    <rect x="7.25" y="13.3" width="1.5" height="2.2" rx="0.75"/>
+    <rect x="0.5" y="7.25" width="2.2" height="1.5" rx="0.75"/>
+    <rect x="13.3" y="7.25" width="2.2" height="1.5" rx="0.75"/>
+    <rect x="2.4" y="2.4" width="1.5" height="2.1" rx="0.75" transform="rotate(-45 3.15 3.45)"/>
+    <rect x="12.1" y="2.4" width="1.5" height="2.1" rx="0.75" transform="rotate(45 12.85 3.45)"/>
+    <rect x="2.4" y="11.5" width="1.5" height="2.1" rx="0.75" transform="rotate(45 3.15 12.55)"/>
+    <rect x="12.1" y="11.5" width="1.5" height="2.1" rx="0.75" transform="rotate(-45 12.85 12.55)"/>
+    <path d="M 7.15 4.6 L 8.85 4.6 L 11.2 11.4 L 9.65 11.4 L 9.15 9.85 L 6.85 9.85 L 6.35 11.4 L 4.8 11.4 Z M 7.25 8.55 L 8.75 8.55 L 8.0 6.15 Z"/>
+  </g>
+</svg>

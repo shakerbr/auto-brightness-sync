@@ -1,0 +1,14 @@
+{
+  "uuid": "auto-brightness-sync@shakerbr",
+  "name": "Auto Brightness Sync",
+  "description": "Phone-style automatic screen brightness for GNOME Shell 48–51: moves the Quick Settings brightness slider 1:1 with ambient light, glides smoothly proportionally to the brightness gap, and offers flexible Quick Settings controls and automation.",
+  "url": "https://github.com/shakerbr/auto-brightness-sync",
+  "shell-version": [
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "settings-schema": "org.gnome.shell.extensions.auto-brightness-sync",
+  "version": 1
+}

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.auto-brightness-sync" path="/org/gnome/shell/extensions/auto-brightness-sync/">
+    <key name="auto-brightness-mode" type="s">
+      <choices>
+        <choice value="sync-slider"/>
+        <choice value="gnome-native"/>
+      </choices>
+      <default>'sync-slider'</default>
+      <summary>Auto-brightness engine mode</summary>
+    </key>
+    <key name="sync-slider-enabled" type="b">
+      <default>false</default>
+      <summary>Sync Slider auto-brightness active state</summary>
+    </key>
+    <key name="three-way-toggle" type="b">
+      <default>false</default>
+      <summary>Three-way toggle cycling (Off, Sync Slider, GNOME Native)</summary>
+    </key>
+    <key name="panel-control-style" type="s">
+      <choices>
+        <choice value="slider-right"/>
+        <choice value="slider-left"/>
+        <choice value="qs-tile"/>
+      </choices>
+      <default>'slider-right'</default>
+      <summary>Quick Settings control style</summary>
+    </key>
+    <key name="smooth-transition" type="b">
+      <default>true</default>
+      <summary>Smooth brightness glide</summary>
+    </key>
+    <key name="transition-duration" type="i">
+      <default>4000</default>
+      <range min="0" max="10000"/>
+      <summary>Full-range glide duration (ms)</summary>
+    </key>
+    <key name="min-brightness" type="i">
+      <default>0</default>
+      <range min="0" max="95"/>
+      <summary>Minimum auto-brightness (%)</summary>
+    </key>
+    <key name="max-brightness" type="i">
+      <default>100</default>
+      <range min="5" max="100"/>
+      <summary>Maximum auto-brightness (%)</summary>
+    </key>
+    <key name="reenable-after-manual" type="b">
+      <default>false</default>
+      <summary>Re-enable after manual change</summary>
+    </key>
+    <key name="reenable-delay-minutes" type="i">
+      <default>15</default>
+      <range min="1" max="240"/>
+      <summary>Manual override timeout (minutes)</summary>
+    </key>
+    <key name="wake-mode" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="oneshot"/>
+        <choice value="on"/>
+      </choices>
+      <default>'on'</default>
+      <summary>Action on wake from suspend</summary>
+    </key>
+    <key name="unlock-mode" type="s">
+      <choices>
+        <choice value="off"/>
+        <choice value="oneshot"/>
+        <choice value="on"/>
+      </choices>
+      <default>'off'</default>
+      <summary>Action on screen unlock</summary>
+    </key>
+    <key name="internal-panel-only" type="b">
+      <default>true</default>
+      <summary>Internal display only on multi-monitor</summary>
+    </key>
+    <key name="show-tooltip" type="b">
+      <default>true</default>
+      <summary>Show hover tooltip</summary>
+    </key>
+    <key name="tooltip-delay-ms" type="i">
+      <default>3000</default>
+      <range min="0" max="10000"/>
+      <summary>Hover tooltip delay (ms)</summary>
+    </key>
+    <key name="show-osd" type="b">
+      <default>true</default>
+      <summary>Show OSD on shortcut toggle</summary>
+    </key>
+    <key name="toggle-auto-brightness" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;b']</default>
+      <summary>Toggle Automatic Brightness shortcut</summary>
+    </key>
+  </schema>
+</schemalist>
