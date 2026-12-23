@@ -12,6 +12,10 @@ Moves your Quick Settings brightness slider 1:1 with ambient light, glides smoot
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-E66100?style=for-the-badge)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/shakerbr/auto-brightness-sync?style=for-the-badge&color=813D9C)](https://github.com/shakerbr/auto-brightness-sync/releases)
 
+<br />
+
+<img src="assets/banner.svg" alt="Auto Brightness Sync Quick Settings Preview" width="840" />
+
 </div>
 
 ---
@@ -24,6 +28,18 @@ By default, GNOME's **Settings → Power → Automatic Screen Brightness** appli
 - Reads live `lux` directly from `iio-sensor-proxy` (`net.hadess.SensorProxy`) with zero monkey-patching of GNOME's `BrightnessManager`.
 - Moves the actual Quick Settings brightness slider 1:1 with screen brightness—without touching GNOME's native **Automatic Screen Brightness** setting.
 - Manually dragging the slider or pressing brightness keys immediately hands control back to you.
+
+---
+
+## Visual Overview
+
+<p align="center">
+  <img src="assets/control-styles.svg" alt="Quick Settings Control Styles and Three-Way Toggle States" width="840" />
+</p>
+
+<p align="center">
+  <img src="assets/lux-curve.svg" alt="Perceptual Lux Curve and Gap-Proportional Smooth Glide" width="840" />
+</p>
 
 ---
 

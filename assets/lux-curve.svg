@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="278" viewBox="0 0 880 278">
+  <defs>
+    <linearGradient id="curveFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3584e4" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#3584e4" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="barGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3584e4"/>
+      <stop offset="100%" stop-color="#62a0ea"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="880" height="278" rx="20" fill="#16181e" stroke="#ffffff" stroke-opacity="0.08"/>
+
+  <!-- Header -->
+  <g font-family="Cantarell, Inter, system-ui, -apple-system, sans-serif">
+    <text x="30" y="36" fill="#ffffff" font-size="16" font-weight="700">Perceptual Lux Curve &amp; Gap-Proportional Glide</text>
+    <text x="30" y="56" fill="#98a2b3" font-size="12.5">Logarithmic Weber–Fechner mapping from iio-sensor-proxy with configurable Min–Max guardrails</text>
+  </g>
+
+  <!-- Left Chart: x=68..552 (w=484), y=82..226 (h=144) -->
+  <g font-family="Cantarell, Inter, system-ui, -apple-system, sans-serif">
+    <!-- Guardrail band (example 15%..90%) -->
+    <rect x="68" y="96" width="484" height="108" fill="#3584e4" fill-opacity="0.07"/>
+    <line x1="68" y1="96" x2="552" y2="96" stroke="#62a0ea" stroke-opacity="0.45" stroke-dasharray="4 4"/>
+    <line x1="68" y1="204" x2="552" y2="204" stroke="#62a0ea" stroke-opacity="0.45" stroke-dasharray="4 4"/>
+
+    <!-- Guardrail badges (left side, completely clear of curve) -->
+    <rect x="76" y="87" width="56" height="18" rx="9" fill="#233349"/>
+    <text x="104" y="99.5" text-anchor="middle" fill="#82b6f4" font-size="9.5" font-weight="700">Max 90%</text>
+    <rect x="490" y="195" width="56" height="18" rx="9" fill="#233349"/>
+    <text x="518" y="207.5" text-anchor="middle" fill="#82b6f4" font-size="9.5" font-weight="700">Min 15%</text>
+
+    <!-- Grid lines -->
+    <line x1="68" y1="82" x2="552" y2="82" stroke="#ffffff" stroke-opacity="0.08"/>
+    <line x1="68" y1="154" x2="552" y2="154" stroke="#ffffff" stroke-opacity="0.08"/>
+    <line x1="68" y1="226" x2="552" y2="226" stroke="#ffffff" stroke-opacity="0.14"/>
+
+    <!-- Y labels -->
+    <text x="58" y="86" text-anchor="end" fill="#8b94a5" font-size="11">100%</text>
+    <text x="58" y="158" text-anchor="end" fill="#8b94a5" font-size="11">50%</text>
+    <text x="58" y="230" text-anchor="end" fill="#8b94a5" font-size="11">0%</text>
+
+    <!-- X labels -->
+    <text x="68" y="248" text-anchor="middle" fill="#8b94a5" font-size="11">0 lux</text>
+    <text x="166" y="248" text-anchor="middle" fill="#8b94a5" font-size="11">15 lux</text>
+    <text x="288" y="248" text-anchor="middle" fill="#8b94a5" font-size="11">65 lux</text>
+    <text x="418" y="248" text-anchor="middle" fill="#8b94a5" font-size="11">250 lux</text>
+    <text x="546" y="248" text-anchor="end" fill="#8b94a5" font-size="11">1000+ lux</text>
+
+    <!-- Curve -->
+    <path d="M 68 226 C 118 182, 180 152, 288 136 C 374 123, 464 98, 552 82 L 552 226 Z" fill="url(#curveFill)"/>
+    <path d="M 68 226 C 118 182, 180 152, 288 136 C 374 123, 464 98, 552 82" fill="none" stroke="#3584e4" stroke-width="3" stroke-linecap="round"/>
+
+    <!-- Data points -->
+    <circle cx="166" cy="168" r="4.5" fill="#ffffff" stroke="#3584e4" stroke-width="2.2"/>
+    <circle cx="288" cy="136" r="4.5" fill="#ffffff" stroke="#3584e4" stroke-width="2.2"/>
+    <circle cx="418" cy="109" r="4.5" fill="#ffffff" stroke="#3584e4" stroke-width="2.2"/>
+
+    <text x="166" y="156" text-anchor="middle" fill="#d8dee9" font-size="10.5" font-weight="600">Dim Room</text>
+    <text x="288" y="124" text-anchor="middle" fill="#d8dee9" font-size="10.5" font-weight="600">Indoor (~60%)</text>
+    <text x="418" y="97" text-anchor="middle" fill="#d8dee9" font-size="10.5" font-weight="600">Bright Desk</text>
+  </g>
+
+  <!-- Right Callout Card: Gap-Proportional Glide -->
+  <g transform="translate(584, 78)" font-family="Cantarell, Inter, system-ui, -apple-system, sans-serif">
+    <rect x="0" y="0" width="266" height="172" rx="16" fill="#21242c" stroke="#ffffff" stroke-opacity="0.08"/>
+    <text x="20" y="30" fill="#ffffff" font-size="13.5" font-weight="700">Gap-Proportional Glide</text>
+    <text x="20" y="48" fill="#98a2b3" font-size="11.5">Default full 0% → 100% sweep: 4.0 s</text>
+
+    <!-- Row 1 -->
+    <text x="20" y="80" fill="#dce0e8" font-size="12">10% nudge</text>
+    <text x="246" y="80" text-anchor="end" fill="#7cb2f2" font-size="12" font-weight="700">0.4 s</text>
+    <rect x="20" y="88" width="226" height="5" rx="2.5" fill="#363a46"/>
+    <rect x="20" y="88" width="26" height="5" rx="2.5" fill="url(#barGrad)"/>
+
+    <!-- Row 2 -->
+    <text x="20" y="116" fill="#dce0e8" font-size="12">50% shift</text>
+    <text x="246" y="116" text-anchor="end" fill="#7cb2f2" font-size="12" font-weight="700">2.0 s</text>
+    <rect x="20" y="124" width="226" height="5" rx="2.5" fill="#363a46"/>
+    <rect x="20" y="124" width="113" height="5" rx="2.5" fill="url(#barGrad)"/>
+
+    <!-- Row 3 -->
+    <text x="20" y="152" fill="#dce0e8" font-size="12">90% jump</text>
+    <text x="246" y="152" text-anchor="end" fill="#7cb2f2" font-size="12" font-weight="700">3.6 s</text>
+    <rect x="20" y="160" width="226" height="5" rx="2.5" fill="#363a46"/>
+    <rect x="20" y="160" width="204" height="5" rx="2.5" fill="url(#barGrad)"/>
+  </g>
+</svg>
