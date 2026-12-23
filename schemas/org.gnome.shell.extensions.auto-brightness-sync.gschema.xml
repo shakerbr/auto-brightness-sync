@@ -45,6 +45,42 @@
       <range min="5" max="100"/>
       <summary>Maximum auto-brightness (%)</summary>
     </key>
+    <key name="brightness-bias" type="i">
+      <default>0</default>
+      <range min="-25" max="25"/>
+      <summary>Brightness bias offset (%)</summary>
+    </key>
+    <key name="battery-dim-enabled" type="b">
+      <default>false</default>
+      <summary>Dim brightness on battery</summary>
+    </key>
+    <key name="battery-dim-offset" type="i">
+      <default>15</default>
+      <range min="5" max="40"/>
+      <summary>Battery dimming offset (%)</summary>
+    </key>
+    <key name="pause-in-fullscreen" type="b">
+      <default>false</default>
+      <summary>Pause auto-brightness in fullscreen</summary>
+    </key>
+    <key name="manual-override-mode" type="s">
+      <choices>
+        <choice value="turn-off"/>
+        <choice value="hold"/>
+        <choice value="adaptive"/>
+      </choices>
+      <default>'turn-off'</default>
+      <summary>Behavior on manual brightness adjustment</summary>
+    </key>
+    <key name="hold-release-threshold" type="i">
+      <default>15</default>
+      <range min="5" max="50"/>
+      <summary>Hold mode light-change threshold (%)</summary>
+    </key>
+    <key name="adaptive-reset-on-wake" type="b">
+      <default>true</default>
+      <summary>Reset adaptive offset on wake or unlock</summary>
+    </key>
     <key name="reenable-after-manual" type="b">
       <default>false</default>
       <summary>Re-enable after manual change</summary>

@@ -1,5 +1,21 @@
 # Changelog
 
+## [v1.1.0] — 2026-12-23
+
+### Added
+- **Live Sensor Readout:** Real-time `Ambient Light Sensor` row inside **Brightness Range** showing live `lux` and target `%`, plus a live white target dot directly on the `Min – Max` dual-thumb slider track.
+- **Brightness Bias (`-25%` to `+25%`):** Offset slider to shift the perceptual curve brighter or dimmer before applying Min–Max guardrails.
+- **Manual Override Modes (`Turn Off` | `Hold` | `Adaptive`):**
+  - `Hold` *(iOS-style)* with configurable **Release Threshold** (`5–50%`, default `15%`).
+  - `Adaptive` *(Android-style)* with live manual offset and **Reset Offset on Wake**.
+- **Battery Dimming Offset:** Watches `org.freedesktop.UPower` (`OnBattery`) to reduce brightness by `5–40%` when unplugged and restore on AC.
+- **Pause in Fullscreen:** Freezes auto-brightness during fullscreen videos/games and resumes smoothly on exit.
+- **Animated Preferences UI & Reset Confirmation:** Smooth `Gtk.Revealer` slide transitions when showing/hiding conditional controls, plus a native confirmation dialog in the **Danger Zone** section.
+
+### Improved
+- **Smarter Sensing:** Added a `350ms` settle wait after `ClaimLight()` to avoid stale `0.0 lux` dips, plus a `650ms` downward shadow debounce while keeping upward brightening instant.
+- **Preferences Polish:** Fixed Pango `&amp;` escaping on `Power & Fullscreen`, moved `Mode` underneath `Three-Way Toggle`, and refined native Libadwaita typography.
+
 ## [v1.0.0] — 2026-12-23
 
 ### Added

@@ -15,11 +15,15 @@ const AMBIENT_KEY = 'ambient-enabled';
 const SYNC_ENABLED_KEY = 'sync-slider-enabled';
 const SENSOR_PROXY_NAME = 'net.hadess.SensorProxy';
 const SENSOR_PROXY_PATH = '/net/hadess/SensorProxy';
+const UPOWER_NAME = 'org.freedesktop.UPower';
+const UPOWER_PATH = '/org/freedesktop/UPower';
 
 const EPSILON = 0.002;
 const LUX_DEADBAND = 0.025;
 const MAX_LUX = 1000.0;
-const FRAME_MS = 16;
+const CLAIM_SETTLE_MS = 350;
+const DROP_DEBOUNCE_MS = 650;
+const FRAME_MS = 33;
 const MIN_GLIDE_MS = 180;
 const DEFAULT_TOOLTIP_DELAY_MS = 3000;
 const ONESHOT_DURATION_MS = 3500;
@@ -84,13 +88,19 @@ export default class AutoBrightnessSyncExtension extends Extension {
         this._applyingAuto = false;
         this._lightClaimed = false;
         this._lastLuxTarget = -1.0;
+        this._holdLuxTarget = -1.0;
+        this._adaptiveOffset = 0.0;
         this._animTimeoutId = null;
+        this._claimSettleTimeoutId = null;
+        this._dropDebounceTimeoutId = null;
         this._tooltipTimeoutId = null;
         this._manualReenableTimeoutId = null;
         this._oneShotTimeoutId = null;
         this._qsRetryTimeoutId = null;
         this._manualOverrideActive = false;
         this._hasAmbientLight = true;
+        this._onBattery = false;
+        this._inFullscreen = false;
         this._wasLocked = Main.sessionMode?.isLocked ?? false;
         this._sliderIconOverridden = false;
         this._sliderIconClickedId = null;
@@ -111,10 +121,30 @@ export default class AutoBrightnessSyncExtension extends Extension {
                 this._cancelOneShotTimer();
 
                 if (this._isSyncActive()) {
-                    this._manualOverrideActive = true;
-                    this._settings.set_boolean(SYNC_ENABLED_KEY, false);
-                    if (this._settings.get_boolean('reenable-after-manual'))
-                        this._scheduleManualReenable();
+                    const overrideMode = this._settings.get_string('manual-override-mode') ?? 'turn-off';
+
+                    if (overrideMode === 'hold') {
+                        this._holdLuxTarget = this._lastLuxTarget >= 0.0
+                            ? this._lastLuxTarget
+                            : this._getCurrentNormalizedLux();
+                        this._syncAllControlStates();
+                    } else if (overrideMode === 'adaptive') {
+                        const {scale} = this._getTargetScale();
+                        const baseLux = this._lastLuxTarget >= 0.0
+                            ? this._lastLuxTarget
+                            : this._getCurrentNormalizedLux();
+                        if (scale && baseLux >= 0.0) {
+                            const baseTarget = this._computeBaseTarget(baseLux);
+                            this._adaptiveOffset = Math.clamp(scale.value - baseTarget, -0.45, 0.45);
+                            this._lastLuxTarget = baseLux;
+                        }
+                        this._syncAllControlStates();
+                    } else {
+                        this._manualOverrideActive = true;
+                        this._settings.set_boolean(SYNC_ENABLED_KEY, false);
+                        if (this._settings.get_boolean('reenable-after-manual'))
+                            this._scheduleManualReenable();
+                    }
                 } else if (this._manualOverrideActive && this._settings.get_boolean('reenable-after-manual')) {
                     this._scheduleManualReenable();
                 }
@@ -123,6 +153,8 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
         this._ensurePanelControls(0);
         this._watchSensorProxy();
+        this._watchUPower();
+        this._watchFullscreen();
         this._watchWakeAndUnlock();
         this._registerKeybinding();
 
@@ -150,6 +182,18 @@ export default class AutoBrightnessSyncExtension extends Extension {
             this._settings.connect('changed::panel-control-style', () => this._syncPanelControls()),
             this._settings.connect('changed::min-brightness', () => this._reapplyLastLuxTarget()),
             this._settings.connect('changed::max-brightness', () => this._reapplyLastLuxTarget()),
+            this._settings.connect('changed::brightness-bias', () => this._reapplyLastLuxTarget()),
+            this._settings.connect('changed::battery-dim-enabled', () => this._reapplyLastLuxTarget()),
+            this._settings.connect('changed::battery-dim-offset', () => this._reapplyLastLuxTarget()),
+            this._settings.connect('changed::pause-in-fullscreen', () => this._onFullscreenChanged()),
+            this._settings.connect('changed::manual-override-mode', () => {
+                this._holdLuxTarget = -1.0;
+                this._adaptiveOffset = 0.0;
+                this._cancelManualReenableTimer();
+                this._manualOverrideActive = false;
+                this._reapplyLastLuxTarget();
+                this._syncAllControlStates();
+            }),
             this._settings.connect('changed::reenable-after-manual', () => {
                 if (!this._settings.get_boolean('reenable-after-manual')) {
                     this._cancelManualReenableTimer();
@@ -173,12 +217,16 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
     disable() {
         this._stopAnimation();
+        this._cancelClaimSettleTimer();
+        this._cancelDropDebounceTimer();
         this._cancelManualReenableTimer();
         this._cancelOneShotTimer();
         this._cancelQsRetryTimer();
         this._hideTooltip();
         this._unregisterKeybinding();
         this._unwatchWakeAndUnlock();
+        this._unwatchFullscreen();
+        this._unwatchUPower();
         this._releaseLightSensor();
         this._unwatchSensorProxy();
 
@@ -200,6 +248,7 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
         this._removeQuickSettingsButton();
         this._restoreSliderLeftIcon();
+        this._disconnectQsMenuHideTooltip();
         this._removeQuickSettingsTile();
 
         this._gicon = null;
@@ -211,6 +260,8 @@ export default class AutoBrightnessSyncExtension extends Extension {
         this._applyingAuto = false;
         this._manualOverrideActive = false;
         this._lastLuxTarget = -1.0;
+        this._holdLuxTarget = -1.0;
+        this._adaptiveOffset = 0.0;
     }
 
     // -------------------------------------------------------------------------
@@ -237,11 +288,20 @@ export default class AutoBrightnessSyncExtension extends Extension {
             // Keep GNOME's native Automatic Screen Brightness OFF
             if (this._isNativeActive())
                 this._powerSettings.set_boolean(AMBIENT_KEY, false);
-            this._claimLightSensor();
-            this._readAndApplyCurrentLight({force: true});
+            this._lastLuxTarget = -1.0;
+            this._holdLuxTarget = -1.0;
+            this._adaptiveOffset = 0.0;
+            if (this._lightClaimed)
+                this._readAndApplyCurrentLight({force: true});
+            else
+                this._claimLightSensor();
         } else {
             this._stopAnimation();
+            this._cancelClaimSettleTimer();
+            this._cancelDropDebounceTimer();
             this._cancelOneShotTimer();
+            this._holdLuxTarget = -1.0;
+            this._adaptiveOffset = 0.0;
             this._releaseLightSensor();
         }
         this._syncAllControlStates();
@@ -320,40 +380,101 @@ export default class AutoBrightnessSyncExtension extends Extension {
         return Math.clamp(Math.log10(clampedLux + 1.0) / Math.log10(MAX_LUX + 1.0), 0.0, 1.0);
     }
 
+    _isPausedByFullscreen() {
+        return this._inFullscreen && (this._settings?.get_boolean('pause-in-fullscreen') ?? false);
+    }
+
+    _getCurrentNormalizedLux() {
+        if (!this._sensorProxy)
+            return -1.0;
+        const levelProp = this._sensorProxy.get_cached_property('LightLevel');
+        if (!levelProp)
+            return -1.0;
+        const level = levelProp.unpack();
+        const unit = this._sensorProxy.get_cached_property('LightLevelUnit')?.unpack() ?? 'lux';
+        return this._luxToNormalizedBrightness(level, unit);
+    }
+
     _readAndApplyCurrentLight({force = false} = {}) {
         if (!this._sensorProxy || !this._isSyncActive() || !this._hasAmbientLight)
             return;
-
-        const levelProp = this._sensorProxy.get_cached_property('LightLevel');
-        if (!levelProp)
+        if (this._isPausedByFullscreen())
             return;
 
-        const level = levelProp.unpack();
-        const unitProp = this._sensorProxy.get_cached_property('LightLevelUnit');
-        const unit = unitProp ? unitProp.unpack() : 'lux';
-
-        const normalized = this._luxToNormalizedBrightness(level, unit);
+        const normalized = this._getCurrentNormalizedLux();
         if (normalized < 0.0)
             return;
+
+        // iOS-style Hold mode: keep manual brightness until lighting shifts noticeably
+        if (!force && this._holdLuxTarget >= 0.0) {
+            const threshold = (this._settings?.get_int('hold-release-threshold') ?? 15) / 100.0;
+            if (Math.abs(normalized - this._holdLuxTarget) < threshold)
+                return;
+            this._holdLuxTarget = -1.0;
+            this._syncAllControlStates();
+        }
 
         if (!force && this._lastLuxTarget >= 0.0 && Math.abs(normalized - this._lastLuxTarget) < LUX_DEADBAND)
             return;
 
+        const isInitial = force || this._lastLuxTarget < 0.0;
+        const isDrop = !isInitial && normalized < this._lastLuxTarget;
+
+        if (isDrop) {
+            // Debounce downward drops so brief shadows/tilts don't dim the screen
+            this._cancelDropDebounceTimer();
+            this._dropDebounceTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DROP_DEBOUNCE_MS, () => {
+                this._dropDebounceTimeoutId = null;
+                if (!this._isSyncActive())
+                    return GLib.SOURCE_REMOVE;
+                this._lastLuxTarget = normalized;
+                this._applyAutoBrightness(normalized);
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+
+        // Brightening or initial reading: cancel any pending drop and apply immediately
+        this._cancelDropDebounceTimer();
         this._lastLuxTarget = normalized;
         this._applyAutoBrightness(normalized);
     }
 
+    _cancelClaimSettleTimer() {
+        if (this._claimSettleTimeoutId) {
+            GLib.source_remove(this._claimSettleTimeoutId);
+            this._claimSettleTimeoutId = null;
+        }
+    }
+
+    _cancelDropDebounceTimer() {
+        if (this._dropDebounceTimeoutId) {
+            GLib.source_remove(this._dropDebounceTimeoutId);
+            this._dropDebounceTimeoutId = null;
+        }
+    }
+
     _reapplyLastLuxTarget() {
-        if (this._isSyncActive() && this._lastLuxTarget >= 0.0)
+        if (this._isSyncActive() && !this._isPausedByFullscreen() && this._lastLuxTarget >= 0.0)
             this._applyAutoBrightness(this._lastLuxTarget);
     }
 
+    _computeBaseTarget(rawTarget) {
+        const bias = (this._settings?.get_int('brightness-bias') ?? 0) / 100.0;
+        const batteryDim = (this._onBattery && (this._settings?.get_boolean('battery-dim-enabled') ?? false))
+            ? (this._settings?.get_int('battery-dim-offset') ?? 15) / 100.0
+            : 0.0;
+        return rawTarget + bias - batteryDim;
+    }
+
     _clampWithGuardrails(rawTarget) {
+        const adjusted = this._computeBaseTarget(rawTarget) + this._adaptiveOffset;
+
         const minPct = this._settings?.get_int('min-brightness') ?? 0;
         const maxPct = this._settings?.get_int('max-brightness') ?? 100;
         const lo = Math.clamp(minPct / 100.0, 0.0, 1.0);
         const hi = Math.clamp(Math.max(minPct, maxPct) / 100.0, 0.0, 1.0);
-        return Math.clamp(rawTarget, lo, hi);
+        return Math.clamp(adjusted, lo, hi);
     }
 
     _getTargetScale() {
@@ -432,6 +553,7 @@ export default class AutoBrightnessSyncExtension extends Extension {
         const effectiveDurationMs = Math.max(MIN_GLIDE_MS, Math.round(fullRangeMs * gap));
         const startTimeUs = GLib.get_monotonic_time();
         const durationUs = effectiveDurationMs * 1000;
+        let lastWrittenVal = start;
 
         this._animTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FRAME_MS, () => {
             if (!this._manager || !this._isSyncActive()) {
@@ -442,9 +564,13 @@ export default class AutoBrightnessSyncExtension extends Extension {
             const elapsedUs = GLib.get_monotonic_time() - startTimeUs;
             const t = Math.min(1.0, elapsedUs / durationUs);
             const eased = 0.5 - 0.5 * Math.cos(Math.PI * t);
-            const nextVal = start + (target - start) * eased;
+            const nextVal = t >= 1.0 ? target : start + (target - start) * eased;
 
-            this._setScaleValueSilently(scale, isGlobal, nextVal);
+            // Skip sub-threshold frames on ease-in/out tails to avoid redundant backlight writes
+            if (t >= 1.0 || Math.abs(nextVal - lastWrittenVal) >= EPSILON) {
+                this._setScaleValueSilently(scale, isGlobal, nextVal);
+                lastWrittenVal = nextVal;
+            }
 
             if (t >= 1.0) {
                 this._animTimeoutId = null;
@@ -639,12 +765,8 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
     _removeQuickSettingsButton() {
         this._hideTooltip();
-
-        const qsMenu = Main.panel?.statusArea?.quickSettings?.menu;
-        if (this._qsMenuOpenId && qsMenu) {
-            qsMenu.disconnect(this._qsMenuOpenId);
-            this._qsMenuOpenId = null;
-        }
+        if (!this._sliderIconOverridden)
+            this._disconnectQsMenuHideTooltip();
 
         if (!this._toggleButton)
             return;
@@ -712,6 +834,8 @@ export default class AutoBrightnessSyncExtension extends Extension {
         this._sliderIconOverridden = false;
         this._sliderIconClickedId = null;
         this._sliderIconHoverId = null;
+        if (!this._toggleButton)
+            this._disconnectQsMenuHideTooltip();
     }
 
     _connectQsMenuHideTooltip() {
@@ -721,6 +845,14 @@ export default class AutoBrightnessSyncExtension extends Extension {
                 if (!isOpen)
                     this._hideTooltip();
             });
+        }
+    }
+
+    _disconnectQsMenuHideTooltip() {
+        const qsMenu = Main.panel?.statusArea?.quickSettings?.menu;
+        if (this._qsMenuOpenId && qsMenu) {
+            qsMenu.disconnect(this._qsMenuOpenId);
+            this._qsMenuOpenId = null;
         }
     }
 
@@ -761,8 +893,17 @@ export default class AutoBrightnessSyncExtension extends Extension {
     _getStatusLabel() {
         const {activeSync, activeNative, threeWay} = this._getDisplayState();
 
-        if (activeSync)
+        if (activeSync) {
+            if (this._isPausedByFullscreen())
+                return 'Auto Brightness: Paused (Fullscreen)';
+            if (this._holdLuxTarget >= 0.0)
+                return 'Auto Brightness: Holding Manual';
+            if (Math.abs(this._adaptiveOffset) >= 0.01) {
+                const pct = Math.round(this._adaptiveOffset * 100);
+                return `Auto Brightness: Adaptive (${pct > 0 ? `+${pct}` : pct}%)`;
+            }
             return threeWay ? 'Auto Brightness: Sync Slider' : 'Auto Brightness: On';
+        }
         if (activeNative)
             return threeWay ? 'Auto Brightness: GNOME Native' : 'Auto Brightness: On';
         if (this._manualReenableTimeoutId) {
@@ -813,7 +954,14 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
         if (this._tileIndicator) {
             let subtitle = null;
-            if (displayOn && threeWay)
+            if (activeSync && this._isPausedByFullscreen())
+                subtitle = 'Paused (Fullscreen)';
+            else if (activeSync && this._holdLuxTarget >= 0.0)
+                subtitle = 'Holding Manual';
+            else if (activeSync && Math.abs(this._adaptiveOffset) >= 0.01) {
+                const pct = Math.round(this._adaptiveOffset * 100);
+                subtitle = `Adaptive (${pct > 0 ? `+${pct}` : pct}%)`;
+            } else if (displayOn && threeWay)
                 subtitle = activeSync ? 'Sync Slider' : 'GNOME Native';
             else if (!displayOn && this._manualReenableTimeoutId)
                 subtitle = `Paused (${this._settings.get_int('reenable-delay-minutes') ?? 15}m)`;
@@ -936,8 +1084,10 @@ export default class AutoBrightnessSyncExtension extends Extension {
                 const keys = Object.keys(changed.deepUnpack());
                 if (keys.includes('HasAmbientLight'))
                     this._syncSensorPresence();
-                if (keys.includes('LightLevel'))
+                if (keys.includes('LightLevel')) {
+                    this._cancelClaimSettleTimer();
                     this._readAndApplyCurrentLight();
+                }
             });
             this._syncSensorPresence();
         });
@@ -957,7 +1107,13 @@ export default class AutoBrightnessSyncExtension extends Extension {
             (proxy, res) => {
                 try {
                     proxy.call_finish(res);
-                    this._readAndApplyCurrentLight({force: true});
+                    // Wait briefly for a fresh hardware sample before falling back to cached lux
+                    this._cancelClaimSettleTimer();
+                    this._claimSettleTimeoutId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CLAIM_SETTLE_MS, () => {
+                        this._claimSettleTimeoutId = null;
+                        this._readAndApplyCurrentLight({force: true});
+                        return GLib.SOURCE_REMOVE;
+                    });
                 } catch {
                     this._lightClaimed = false;
                 }
@@ -1018,6 +1174,96 @@ export default class AutoBrightnessSyncExtension extends Extension {
     }
 
     // -------------------------------------------------------------------------
+    // UPower Battery Detection & Fullscreen Pause
+    // -------------------------------------------------------------------------
+
+    _watchUPower() {
+        this._upowerCancellable = new Gio.Cancellable();
+        const proxy = new Gio.DBusProxy({
+            g_bus_type: Gio.BusType.SYSTEM,
+            g_name: UPOWER_NAME,
+            g_object_path: UPOWER_PATH,
+            g_interface_name: UPOWER_NAME,
+            g_flags: Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+        });
+
+        proxy.init_async(GLib.PRIORITY_DEFAULT, this._upowerCancellable, (_p, res) => {
+            try {
+                proxy.init_finish(res);
+            } catch {
+                return;
+            }
+            this._upowerProxy = proxy;
+            this._upowerPropsId = proxy.connect('g-properties-changed', (_p2, changed) => {
+                if ('OnBattery' in changed.deepUnpack())
+                    this._syncBatteryState();
+            });
+            this._syncBatteryState();
+        });
+    }
+
+    _syncBatteryState() {
+        if (!this._upowerProxy)
+            return;
+        const prop = this._upowerProxy.get_cached_property('OnBattery');
+        const next = prop?.unpack() === true;
+        if (next !== this._onBattery) {
+            this._onBattery = next;
+            if (this._settings?.get_boolean('battery-dim-enabled'))
+                this._reapplyLastLuxTarget();
+        }
+    }
+
+    _unwatchUPower() {
+        this._upowerCancellable?.cancel();
+        this._upowerCancellable = null;
+        if (this._upowerProxy) {
+            if (this._upowerPropsId)
+                this._upowerProxy.disconnect(this._upowerPropsId);
+            this._upowerPropsId = null;
+            this._upowerProxy = null;
+        }
+    }
+
+    _watchFullscreen() {
+        this._fullscreenId = global.display.connect('in-fullscreen-changed', () => {
+            this._onFullscreenChanged();
+        });
+        this._onFullscreenChanged();
+    }
+
+    _isAnyMonitorFullscreen() {
+        const n = global.display.get_n_monitors();
+        for (let i = 0; i < n; i++) {
+            if (global.display.get_monitor_in_fullscreen(i))
+                return true;
+        }
+        return false;
+    }
+
+    _onFullscreenChanged() {
+        const wasPaused = this._isPausedByFullscreen();
+        this._inFullscreen = this._isAnyMonitorFullscreen();
+        const isPaused = this._isPausedByFullscreen();
+
+        if (isPaused) {
+            this._stopAnimation();
+            this._cancelDropDebounceTimer();
+        } else if (wasPaused && this._isSyncActive()) {
+            this._readAndApplyCurrentLight({force: true});
+        }
+        this._syncAllControlStates();
+    }
+
+    _unwatchFullscreen() {
+        if (this._fullscreenId) {
+            global.display.disconnect(this._fullscreenId);
+            this._fullscreenId = null;
+        }
+        this._inFullscreen = false;
+    }
+
+    // -------------------------------------------------------------------------
     // Wake from Suspend & Screen Unlock (Off / One-Shot / Turn On)
     // -------------------------------------------------------------------------
 
@@ -1032,8 +1278,14 @@ export default class AutoBrightnessSyncExtension extends Extension {
             (_conn, _sender, _path, _iface, _signal, params) => {
                 try {
                     const [starting] = params.deepUnpack();
-                    if (!starting)
+                    if (!starting) {
+                        if (this._settings?.get_boolean('adaptive-reset-on-wake') && Math.abs(this._adaptiveOffset) > 0.001) {
+                            this._adaptiveOffset = 0.0;
+                            this._reapplyLastLuxTarget();
+                            this._syncAllControlStates();
+                        }
                         this._applySessionEventMode(this._settings?.get_string('wake-mode') ?? 'on');
+                    }
                 } catch {
                     // Ignore
                 }
@@ -1042,8 +1294,21 @@ export default class AutoBrightnessSyncExtension extends Extension {
 
         this._sessionModeId = Main.sessionMode.connect('updated', () => {
             const isLocked = Main.sessionMode.isLocked;
-            if (this._wasLocked && !isLocked)
+            if (!this._wasLocked && isLocked) {
+                // Pause sensor claim while screen is locked so hardware stops polling at 10Hz
+                this._stopAnimation();
+                this._cancelClaimSettleTimer();
+                this._cancelDropDebounceTimer();
+                this._releaseLightSensor();
+            } else if (this._wasLocked && !isLocked) {
+                if (this._settings?.get_boolean('adaptive-reset-on-wake') && Math.abs(this._adaptiveOffset) > 0.001) {
+                    this._adaptiveOffset = 0.0;
+                    this._syncAllControlStates();
+                }
+                if (this._isSyncActive() && this._hasAmbientLight)
+                    this._claimLightSensor();
                 this._applySessionEventMode(this._settings?.get_string('unlock-mode') ?? 'off');
+            }
             this._wasLocked = isLocked;
         });
     }

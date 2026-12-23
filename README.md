@@ -51,16 +51,24 @@ By default, GNOME's **Settings → Power → Automatic Screen Brightness** appli
   - **Three-Way Toggle**: Optionally cycle **Off → Sync Slider → GNOME Native → Off** from a single button or shortcut, with distinct icons for each state.
 - **Gap-Proportional Smooth Glide (`0–10s`)**
   - Sine ease-in-out animation scaled by brightness distance—small tweaks stay snappy while big `0% → 90%` jumps glide smoothly. Includes a live preview in Preferences.
-- **Single Dual-Thumb Brightness Range (`0% – 100%`)**
-  - Set personal floor and ceiling guardrails with either the custom dual-handle slider or direct numeric inputs.
+- **Single Dual-Thumb Brightness Range (`0% – 100%`) & Bias (`-25%` to `+25%`)**
+  - Set personal floor and ceiling guardrails with a custom dual-handle slider (showing a live sensor target dot on the track) or direct numeric inputs, plus a **Brightness Bias** slider to tune the curve to your panel and eyes.
+- **Live Sensor Readout in Preferences**
+  - Displays real-time `lux` and calculated target brightness directly inside **Brightness Range** while tuning your settings.
 - **Three Mutually Exclusive Quick Settings Styles**
   - **Slider Button**: Aligned accent toggle button right next to the Quick Settings brightness slider.
   - **Slider Icon**: Makes the left brightness icon clickable (icon-only swap).
   - **Quick Tile**: Dedicated `Auto Brightness` tile alongside Wi-Fi and Bluetooth.
-- **Smart Automation**
-  - **Auto-Resume After Manual Change**: Optionally resume after `N` minutes when paused by manual slider/key adjustments (never overrides explicitly turning the Auto button off).
+- **Flexible Manual Override Modes**
+  - **Turn Off** *(default)*: Manual slider/key changes turn Auto OFF, with optional **Auto-Resume After Delay** (`1–240 min`).
+  - **Hold** *(iOS-style)*: Holds your manual level until ambient light shifts past your **Release Threshold** (`5–50%`).
+  - **Adaptive** *(Android-style)*: Keeps your manual nudge as a live offset while continuing to glide with room lighting (with optional **Reset Offset on Wake**).
+- **Smart Automation & Power Awareness**
+  - **Battery Dimming Offset**: Automatically reduces brightness by `5–40%` when unplugged via `UPower` and restores on AC.
+  - **Pause in Fullscreen**: Freezes auto-brightness during fullscreen videos or games and resumes smoothly on exit.
   - **Wake & Unlock Actions**: Choose **Off**, **One-Shot** (brief calibration for the new room, then turns off), or **Turn On**.
   - **Internal Panel Only**: Targets only the built-in laptop panel (`eDP`/`LVDS`/`DSI`) when external monitors are connected.
+  - **Shadow-Debounced Sensing**: Waits for a fresh sensor sample on claim and debounces brief downward shadows (`650ms`) while brightening immediately.
   - **Configurable Hover Tooltip & Global Shortcut** (`Super+Alt+B` by default) with OSD feedback.
 
 ---

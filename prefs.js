@@ -12,6 +12,7 @@ const BRIGHTNESS_KEYS = [
     'three-way-toggle',
     'min-brightness',
     'max-brightness',
+    'brightness-bias',
     'smooth-transition',
     'transition-duration',
     'internal-panel-only',
@@ -19,8 +20,14 @@ const BRIGHTNESS_KEYS = [
 
 const AUTOMATION_KEYS = [
     'panel-control-style',
+    'manual-override-mode',
+    'hold-release-threshold',
+    'adaptive-reset-on-wake',
     'reenable-after-manual',
     'reenable-delay-minutes',
+    'battery-dim-enabled',
+    'battery-dim-offset',
+    'pause-in-fullscreen',
     'wake-mode',
     'unlock-mode',
     'show-tooltip',
@@ -28,6 +35,10 @@ const AUTOMATION_KEYS = [
     'show-osd',
     'toggle-auto-brightness',
 ];
+
+const SENSOR_PROXY_NAME = 'net.hadess.SensorProxy';
+const SENSOR_PROXY_PATH = '/net/hadess/SensorProxy';
+const MAX_LUX = 1000.0;
 
 const PREFS_CSS = `
 .abs-icon-white {
@@ -71,6 +82,7 @@ const DualRangeSlider = GObject.registerClass({
         this._max = maxValue;
         this._step = step;
         this._minGap = minGap;
+        this._liveTarget = -1;
         this._activeThumb = null;
         this._hoverThumb = null;
         this._dragStartX = 0;
@@ -117,6 +129,13 @@ const DualRangeSlider = GObject.registerClass({
             return;
         this._min = minVal;
         this._max = maxVal;
+        this.queue_draw();
+    }
+
+    setLiveTarget(pct) {
+        if (this._liveTarget === pct)
+            return;
+        this._liveTarget = pct;
         this.queue_draw();
     }
 
@@ -192,6 +211,14 @@ const DualRangeSlider = GObject.registerClass({
         roundedRect(cr, minX, cy - r, Math.max(trackH, maxX - minX), trackH, r);
         cr.setSourceRGBA(accent.red, accent.green, accent.blue, 1.0);
         cr.fill();
+
+        // Subtle live target tick on the track when sensor is active
+        if (this._liveTarget >= 0) {
+            const tx = this._valueToX(this._liveTarget, w);
+            cr.arc(tx, cy, 3.5, 0, Math.PI * 2);
+            cr.setSourceRGBA(1, 1, 1, 0.92);
+            cr.fill();
+        }
 
         this._drawThumb(cr, minX, cy, this._activeThumb === 'min', this._hoverThumb === 'min', accent, isDark);
         this._drawThumb(cr, maxX, cy, this._activeThumb === 'max', this._hoverThumb === 'max', accent, isDark);
@@ -335,13 +362,30 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         window.set_default_size(540, 620);
         window.set_search_enabled(true);
 
+        const display = Gdk.Display.get_default();
         const cssProvider = new Gtk.CssProvider();
         cssProvider.load_from_string(PREFS_CSS);
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
+            display,
             cssProvider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         );
+
+        // Track all GSettings signal handlers for clean disconnect on window close
+        const trackedSignals = [];
+        this._connectSetting = (signal, cb) => {
+            const id = settings.connect(signal, cb);
+            trackedSignals.push(id);
+            return id;
+        };
+
+        window.connect('close-request', () => {
+            for (const id of trackedSignals)
+                settings.disconnect(id);
+            trackedSignals.length = 0;
+            Gtk.StyleContext.remove_provider_for_display(display, cssProvider);
+            return false;
+        });
 
         const autoIcon = Gio.icon_new_for_string(`${this.path}/icons/auto-brightness-symbolic.svg`);
 
@@ -365,6 +409,13 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         const modeGroup = new Adw.PreferencesGroup({title: 'Control Target'});
         brightnessPage.add(modeGroup);
 
+        const threeWayRow = new Adw.SwitchRow({
+            title: 'Three-Way Toggle',
+            subtitle: 'Off → Sync Slider → GNOME Native',
+        });
+        settings.bind('three-way-toggle', threeWayRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        modeGroup.add(threeWayRow);
+
         const modeRow = this._makeSegmentedRow(
             settings,
             'auto-brightness-mode',
@@ -375,23 +426,23 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
                 {value: 'gnome-native', label: 'GNOME Native'},
             ]
         );
-        modeGroup.add(modeRow);
+        const modeReveal = this._makeAnimatedRow(modeRow, !settings.get_boolean('three-way-toggle'));
+        modeGroup.add(modeReveal.row);
 
-        const threeWayRow = new Adw.SwitchRow({
-            title: 'Three-Way Toggle',
-            subtitle: 'Off → Sync Slider → GNOME Native',
-        });
-        settings.bind('three-way-toggle', threeWayRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        modeGroup.add(threeWayRow);
-
-        // --- Brightness Range ---
+        // --- Brightness Range & Bias ---
         const rangeGroup = new Adw.PreferencesGroup({
             title: 'Brightness Range',
             header_suffix: this._makeSectionResetButton(() =>
-                resetKeys(['min-brightness', 'max-brightness'], 'Range')
+                resetKeys(['min-brightness', 'max-brightness', 'brightness-bias'], 'Range & bias')
             ),
         });
         brightnessPage.add(rangeGroup);
+
+        const initMin = settings.get_int('min-brightness');
+        const initMax = settings.get_int('max-brightness');
+        const dualSlider = new DualRangeSlider({minValue: initMin, maxValue: initMax, step: 1, minGap: 5});
+
+        this._attachLiveSensorRow(rangeGroup, settings, window, dualSlider);
 
         const rangeRow = new Adw.PreferencesRow({activatable: false});
         const rangeBox = new Gtk.Box({
@@ -409,9 +460,6 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             valign: Gtk.Align.CENTER,
         });
         rangeHeader.append(new Gtk.Label({label: 'Min – Max', xalign: 0, hexpand: true}));
-
-        const initMin = settings.get_int('min-brightness');
-        const initMax = settings.get_int('max-brightness');
 
         const minSpin = new Gtk.SpinButton({
             adjustment: new Gtk.Adjustment({lower: 0, upper: 95, step_increment: 1, page_increment: 5, value: initMin}),
@@ -432,7 +480,6 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         rangeHeader.append(new Gtk.Label({label: '%', css_classes: ['dim-label']}));
         rangeBox.append(rangeHeader);
 
-        const dualSlider = new DualRangeSlider({minValue: initMin, maxValue: initMax, step: 1, minGap: 5});
         rangeBox.append(dualSlider);
 
         const endpointsBox = new Gtk.Box({orientation: Gtk.Orientation.HORIZONTAL, margin_start: 6, margin_end: 6});
@@ -478,11 +525,29 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             maxSpin.set_value(hi);
             syncingRange = false;
         };
-        settings.connect('changed::min-brightness', syncRangeFromSettings);
-        settings.connect('changed::max-brightness', syncRangeFromSettings);
+        this._connectSetting('changed::min-brightness', syncRangeFromSettings);
+        this._connectSetting('changed::max-brightness', syncRangeFromSettings);
 
         rangeRow.set_child(rangeBox);
         rangeGroup.add(rangeRow);
+
+        const biasSliderRow = this._makeEditableSliderRow({
+            settings,
+            key: 'brightness-bias',
+            title: 'Brightness Bias',
+            lower: -25,
+            upper: 25,
+            step: 1,
+            displayScale: 1,
+            digits: 0,
+            unit: '%',
+            marks: [
+                {value: -25, label: '-25%'},
+                {value: 0, label: '0%'},
+                {value: 25, label: '+25%'},
+            ],
+        });
+        rangeGroup.add(biasSliderRow);
 
         // --- Smooth Glide + Real-Icon Live Preview ---
         const glideGroup = new Adw.PreferencesGroup({
@@ -513,10 +578,9 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
                 {value: 10, label: '10s'},
             ],
         });
-        settings.bind('smooth-transition', glideSliderRow, 'sensitive', Gio.SettingsBindFlags.GET);
-        glideGroup.add(glideSliderRow);
+        const glideSliderReveal = this._makeAnimatedRow(glideSliderRow, settings.get_boolean('smooth-transition'));
+        glideGroup.add(glideSliderReveal.row);
 
-        const previewRow = new Adw.PreferencesRow({activatable: false});
         const previewBox = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
             spacing: 10,
@@ -541,9 +605,14 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         });
         previewBox.append(glidePreview);
         previewBox.append(playBtn);
-        previewRow.set_child(previewBox);
-        settings.bind('smooth-transition', previewRow, 'sensitive', Gio.SettingsBindFlags.GET);
-        glideGroup.add(previewRow);
+        const previewReveal = this._makeAnimatedRow(previewBox, settings.get_boolean('smooth-transition'));
+        glideGroup.add(previewReveal.row);
+
+        this._connectSetting('changed::smooth-transition', () => {
+            const on = settings.get_boolean('smooth-transition');
+            glideSliderReveal.setVisible(on);
+            previewReveal.setVisible(on);
+        });
 
         // --- Display ---
         const displayGroup = new Adw.PreferencesGroup({title: 'Display'});
@@ -618,10 +687,24 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             tooltip_text: 'Hover delay (seconds)',
         });
         const tooltipUnit = new Gtk.Label({label: 's', css_classes: ['dim-label'], valign: Gtk.Align.CENTER});
+        const tooltipDelayBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 6,
+            valign: Gtk.Align.CENTER,
+        });
+        tooltipDelayBox.append(tooltipDelaySpin);
+        tooltipDelayBox.append(tooltipUnit);
+
+        const tooltipDelayRevealer = new Gtk.Revealer({
+            transition_type: Gtk.RevealerTransitionType.SLIDE_LEFT,
+            transition_duration: 200,
+            reveal_child: settings.get_boolean('show-tooltip'),
+            child: tooltipDelayBox,
+        });
+
         const tooltipSwitch = new Gtk.Switch({valign: Gtk.Align.CENTER});
         settings.bind('show-tooltip', tooltipSwitch, 'active', Gio.SettingsBindFlags.DEFAULT);
-        settings.bind('show-tooltip', tooltipDelaySpin, 'sensitive', Gio.SettingsBindFlags.GET);
-        settings.bind('show-tooltip', tooltipUnit, 'sensitive', Gio.SettingsBindFlags.GET);
+        settings.bind('show-tooltip', tooltipDelayRevealer, 'reveal-child', Gio.SettingsBindFlags.GET);
 
         let syncingTipDelay = false;
         tooltipDelaySpin.connect('value-changed', () => {
@@ -633,7 +716,7 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
                 settings.set_int('tooltip-delay-ms', ms);
             syncingTipDelay = false;
         });
-        settings.connect('changed::tooltip-delay-ms', () => {
+        this._connectSetting('changed::tooltip-delay-ms', () => {
             if (syncingTipDelay)
                 return;
             syncingTipDelay = true;
@@ -641,40 +724,65 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             syncingTipDelay = false;
         });
 
-        tooltipControls.append(tooltipDelaySpin);
-        tooltipControls.append(tooltipUnit);
+        tooltipControls.append(tooltipDelayRevealer);
         tooltipControls.append(tooltipSwitch);
         tooltipRow.add_suffix(tooltipControls);
         tooltipRow.activatable_widget = tooltipSwitch;
+
+        const initStyle = settings.get_string('panel-control-style');
+        const tooltipReveal = this._makeAnimatedRow(tooltipRow, initStyle === 'slider-right' || initStyle === 'slider-left');
 
         const syncStyleCards = () => {
             const current = settings.get_string('panel-control-style');
             for (const item of styleCards)
                 item.setSelected(item.id === current);
-            tooltipRow.sensitive = current === 'slider-right' || current === 'slider-left';
+            tooltipReveal.setVisible(current === 'slider-right' || current === 'slider-left');
         };
         syncStyleCards();
-        settings.connect('changed::panel-control-style', syncStyleCards);
+        this._connectSetting('changed::panel-control-style', syncStyleCards);
 
         styleRow.set_child(styleGrid);
         styleGroup.add(styleRow);
-        styleGroup.add(tooltipRow);
+        styleGroup.add(tooltipReveal.row);
 
         // --- Manual Override Recovery ---
         const manualGroup = new Adw.PreferencesGroup({
             title: 'Manual Override',
             header_suffix: this._makeSectionResetButton(() =>
-                resetKeys(['reenable-after-manual', 'reenable-delay-minutes'], 'Manual override')
+                resetKeys([
+                    'manual-override-mode',
+                    'hold-release-threshold',
+                    'adaptive-reset-on-wake',
+                    'reenable-after-manual',
+                    'reenable-delay-minutes',
+                ], 'Manual override')
             ),
         });
         panelPage.add(manualGroup);
 
+        const manualModeRow = this._makeSegmentedRow(
+            settings,
+            'manual-override-mode',
+            'On Manual Change',
+            '',
+            [
+                {value: 'turn-off', label: 'Turn Off'},
+                {value: 'hold', label: 'Hold'},
+                {value: 'adaptive', label: 'Adaptive'},
+            ]
+        );
+        manualGroup.add(manualModeRow);
+
+        const initManualMode = settings.get_string('manual-override-mode');
+
+        // Turn Off mode controls
         const manualResumeRow = new Adw.SwitchRow({
             title: 'Auto-Resume After Delay',
             subtitle: 'Manual brightness changes only',
         });
         settings.bind('reenable-after-manual', manualResumeRow, 'active', Gio.SettingsBindFlags.DEFAULT);
-        manualGroup.add(manualResumeRow);
+        const manualResumeReveal = this._makeAnimatedRow(manualResumeRow, initManualMode === 'turn-off');
+        manualGroup.add(manualResumeReveal.row);
 
         const delaySliderRow = this._makeEditableSliderRow({
             settings,
@@ -692,8 +800,96 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
                 {value: 240, label: '4h'},
             ],
         });
-        settings.bind('reenable-after-manual', delaySliderRow, 'sensitive', Gio.SettingsBindFlags.GET);
-        manualGroup.add(delaySliderRow);
+        const delaySliderReveal = this._makeAnimatedRow(
+            delaySliderRow,
+            initManualMode === 'turn-off' && settings.get_boolean('reenable-after-manual')
+        );
+        manualGroup.add(delaySliderReveal.row);
+
+        // Hold mode control
+        const holdThresholdRow = this._makeEditableSliderRow({
+            settings,
+            key: 'hold-release-threshold',
+            title: 'Release Threshold',
+            lower: 5,
+            upper: 50,
+            step: 1,
+            displayScale: 1,
+            digits: 0,
+            unit: '%',
+            marks: [
+                {value: 5, label: '5%'},
+                {value: 15, label: '15%'},
+                {value: 50, label: '50%'},
+            ],
+        });
+        const holdThresholdReveal = this._makeAnimatedRow(holdThresholdRow, initManualMode === 'hold');
+        manualGroup.add(holdThresholdReveal.row);
+
+        // Adaptive mode control
+        const adaptiveResetRow = new Adw.SwitchRow({
+            title: 'Reset Offset on Wake',
+            subtitle: 'Clear manual nudge after sleep or unlock',
+        });
+        settings.bind('adaptive-reset-on-wake', adaptiveResetRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        const adaptiveResetReveal = this._makeAnimatedRow(adaptiveResetRow, initManualMode === 'adaptive');
+        manualGroup.add(adaptiveResetReveal.row);
+
+        const syncManualSubcontrols = () => {
+            const mode = settings.get_string('manual-override-mode');
+            const isTurnOff = mode === 'turn-off';
+            manualResumeReveal.setVisible(isTurnOff);
+            delaySliderReveal.setVisible(isTurnOff && settings.get_boolean('reenable-after-manual'));
+            holdThresholdReveal.setVisible(mode === 'hold');
+            adaptiveResetReveal.setVisible(mode === 'adaptive');
+        };
+        this._connectSetting('changed::manual-override-mode', syncManualSubcontrols);
+        this._connectSetting('changed::reenable-after-manual', syncManualSubcontrols);
+
+        // --- Battery & Fullscreen ---
+        const powerGroup = new Adw.PreferencesGroup({
+            title: 'Power &amp; Fullscreen',
+            header_suffix: this._makeSectionResetButton(() =>
+                resetKeys(['battery-dim-enabled', 'battery-dim-offset', 'pause-in-fullscreen'], 'Power & fullscreen')
+            ),
+        });
+        panelPage.add(powerGroup);
+
+        const batteryDimRow = new Adw.SwitchRow({
+            title: 'Battery Dimming Offset',
+            subtitle: 'Lower brightness when unplugged',
+        });
+        settings.bind('battery-dim-enabled', batteryDimRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        powerGroup.add(batteryDimRow);
+
+        const batteryOffsetRow = this._makeEditableSliderRow({
+            settings,
+            key: 'battery-dim-offset',
+            title: 'Battery Reduction',
+            lower: 5,
+            upper: 40,
+            step: 1,
+            displayScale: 1,
+            digits: 0,
+            unit: '%',
+            marks: [
+                {value: 5, label: '-5%'},
+                {value: 15, label: '-15%'},
+                {value: 40, label: '-40%'},
+            ],
+        });
+        const batteryOffsetReveal = this._makeAnimatedRow(batteryOffsetRow, settings.get_boolean('battery-dim-enabled'));
+        powerGroup.add(batteryOffsetReveal.row);
+        this._connectSetting('changed::battery-dim-enabled', () => {
+            batteryOffsetReveal.setVisible(settings.get_boolean('battery-dim-enabled'));
+        });
+
+        const fullscreenRow = new Adw.SwitchRow({
+            title: 'Pause in Fullscreen',
+            subtitle: 'Freeze auto-brightness during videos or games',
+        });
+        settings.bind('pause-in-fullscreen', fullscreenRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+        powerGroup.add(fullscreenRow);
 
         // --- Session Events ---
         const sessionGroup = new Adw.PreferencesGroup({
@@ -727,7 +923,7 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         settings.bind('show-osd', osdRow, 'active', Gio.SettingsBindFlags.DEFAULT);
         shortcutGroup.add(osdRow);
 
-        const footerGroup = new Adw.PreferencesGroup();
+        const footerGroup = new Adw.PreferencesGroup({title: 'Danger Zone'});
         panelPage.add(footerGroup);
 
         const resetAllRow = new Adw.ActionRow({title: 'Reset All Settings'});
@@ -737,26 +933,228 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             css_classes: ['destructive-action'],
         });
         resetAllBtn.connect('clicked', () => {
-            resetKeys([...BRIGHTNESS_KEYS, ...AUTOMATION_KEYS], 'All settings');
+            const dialog = new Adw.MessageDialog({
+                transient_for: window,
+                modal: true,
+                heading: 'Reset All Settings?',
+                body: 'All Auto Brightness Sync preferences will be restored to their default values.',
+            });
+            dialog.add_response('cancel', 'Cancel');
+            dialog.add_response('reset', 'Reset All');
+            dialog.set_response_appearance('reset', Adw.ResponseAppearance.DESTRUCTIVE);
+            dialog.set_default_response('cancel');
+            dialog.set_close_response('cancel');
+            dialog.connect('response', (_d, response) => {
+                if (response === 'reset')
+                    resetKeys([...BRIGHTNESS_KEYS, ...AUTOMATION_KEYS], 'All settings');
+            });
+            dialog.present();
         });
         resetAllRow.add_suffix(resetAllBtn);
         footerGroup.add(resetAllRow);
 
-        // Sync sensitivity based on Control Target + Three-Way Toggle
-        const syncModeSensitivity = () => {
+        // Hide Sync-Slider-only controls when GNOME Native (2-way) is active
+        const syncModeVisibility = () => {
             const threeWay = settings.get_boolean('three-way-toggle');
             const isSync = settings.get_string('auto-brightness-mode') !== 'gnome-native';
             const syncEnabled = threeWay || isSync;
 
-            modeRow.sensitive = !threeWay;
-            rangeGroup.sensitive = syncEnabled;
-            glideGroup.sensitive = syncEnabled;
-            displayGroup.sensitive = syncEnabled;
-            manualGroup.sensitive = syncEnabled;
+            modeReveal.setVisible(!threeWay);
+            rangeGroup.visible = syncEnabled;
+            glideGroup.visible = syncEnabled;
+            displayGroup.visible = syncEnabled;
+            manualGroup.visible = syncEnabled;
+            powerGroup.visible = syncEnabled;
         };
-        syncModeSensitivity();
-        settings.connect('changed::auto-brightness-mode', syncModeSensitivity);
-        settings.connect('changed::three-way-toggle', syncModeSensitivity);
+        syncModeVisibility();
+        this._connectSetting('changed::auto-brightness-mode', syncModeVisibility);
+        this._connectSetting('changed::three-way-toggle', syncModeVisibility);
+    }
+
+    /**
+     * Wraps a row or widget in a Gtk.Revealer inside an Adw.PreferencesRow so it
+     * slides smoothly open/closed (220ms) and collapses completely with zero leftover separator.
+     */
+    _makeAnimatedRow(contentWidget, initialVisible = true) {
+        const revealer = new Gtk.Revealer({
+            transition_type: Gtk.RevealerTransitionType.SLIDE_DOWN,
+            transition_duration: 220,
+            reveal_child: initialVisible,
+            child: contentWidget,
+        });
+
+        const row = new Adw.PreferencesRow({
+            activatable: false,
+            focusable: false,
+            visible: initialVisible,
+        });
+        row.set_child(revealer);
+
+        revealer.connect('notify::child-revealed', () => {
+            if (!revealer.reveal_child && !revealer.child_revealed)
+                row.visible = false;
+        });
+
+        return {
+            row,
+            setVisible: show => {
+                if (show) {
+                    row.visible = true;
+                    revealer.reveal_child = true;
+                } else {
+                    revealer.reveal_child = false;
+                }
+            },
+        };
+    }
+
+    _attachLiveSensorRow(group, settings, window, dualSlider) {
+        const row = new Adw.ActionRow({
+            title: 'Ambient Light Sensor',
+            activatable: false,
+        });
+
+        row.add_prefix(new Gtk.Image({
+            icon_name: 'display-brightness-symbolic',
+            pixel_size: 16,
+            valign: Gtk.Align.CENTER,
+        }));
+
+        const readoutBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 6,
+            valign: Gtk.Align.CENTER,
+        });
+        const luxLabel = new Gtk.Label({
+            label: 'Checking…',
+            css_classes: ['dim-label', 'numeric'],
+            valign: Gtk.Align.CENTER,
+        });
+        const sepLabel = new Gtk.Label({
+            label: '·',
+            css_classes: ['dim-label'],
+            valign: Gtk.Align.CENTER,
+            visible: false,
+        });
+        const targetLabel = new Gtk.Label({
+            label: '',
+            css_classes: ['heading', 'numeric'],
+            valign: Gtk.Align.CENTER,
+            visible: false,
+        });
+        readoutBox.append(luxLabel);
+        readoutBox.append(sepLabel);
+        readoutBox.append(targetLabel);
+        row.add_suffix(readoutBox);
+        group.add(row);
+
+        const cancellable = new Gio.Cancellable();
+        let proxy = null;
+        let claimed = false;
+        let ownerId = 0;
+        let propsId = 0;
+
+        const updateReadout = () => {
+            if (!proxy || proxy.g_name_owner === null) {
+                luxLabel.label = 'Not detected';
+                sepLabel.visible = false;
+                targetLabel.visible = false;
+                dualSlider?.setLiveTarget(-1);
+                return;
+            }
+            const hasLight = proxy.get_cached_property('HasAmbientLight')?.unpack() === true;
+            if (!hasLight) {
+                luxLabel.label = 'Not detected';
+                sepLabel.visible = false;
+                targetLabel.visible = false;
+                dualSlider?.setLiveTarget(-1);
+                return;
+            }
+
+            const level = proxy.get_cached_property('LightLevel')?.unpack();
+            const unit = proxy.get_cached_property('LightLevelUnit')?.unpack() ?? 'lux';
+
+            if (typeof level !== 'number' || Number.isNaN(level)) {
+                luxLabel.label = 'Ready';
+                sepLabel.visible = false;
+                targetLabel.visible = false;
+                dualSlider?.setLiveTarget(-1);
+                return;
+            }
+
+            const raw = unit === 'vendor'
+                ? Math.max(0, Math.min(1, level / 100))
+                : Math.max(0, Math.min(1, Math.log10(Math.max(0, level) + 1) / Math.log10(MAX_LUX + 1)));
+            const bias = settings.get_int('brightness-bias') / 100;
+            const minP = settings.get_int('min-brightness') / 100;
+            const maxP = Math.max(minP, settings.get_int('max-brightness') / 100);
+            const targetPct = Math.round(Math.max(minP, Math.min(maxP, raw + bias)) * 100);
+
+            luxLabel.label = unit === 'vendor' ? `${Math.round(level)}%` : `${level.toFixed(1)} lux`;
+            sepLabel.visible = true;
+            targetLabel.label = `${targetPct}%`;
+            targetLabel.visible = true;
+            dualSlider?.setLiveTarget(targetPct);
+        };
+
+        const settingsIds = [
+            settings.connect('changed::min-brightness', updateReadout),
+            settings.connect('changed::max-brightness', updateReadout),
+            settings.connect('changed::brightness-bias', updateReadout),
+        ];
+
+        const p = new Gio.DBusProxy({
+            g_bus_type: Gio.BusType.SYSTEM,
+            g_name: SENSOR_PROXY_NAME,
+            g_object_path: SENSOR_PROXY_PATH,
+            g_interface_name: SENSOR_PROXY_NAME,
+            g_flags: Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+        });
+        p.init_async(GLib.PRIORITY_DEFAULT, cancellable, (_obj, res) => {
+            try {
+                p.init_finish(res);
+            } catch {
+                updateReadout();
+                return;
+            }
+            proxy = p;
+            ownerId = proxy.connect('notify::g-name-owner', updateReadout);
+            propsId = proxy.connect('g-properties-changed', updateReadout);
+            if (proxy.g_name_owner !== null && proxy.get_cached_property('HasAmbientLight')?.unpack() === true) {
+                claimed = true;
+                proxy.call('ClaimLight', null, Gio.DBusCallFlags.NONE, 2000, null, (_pr, r) => {
+                    try {
+                        proxy.call_finish(r);
+                    } catch {
+                        claimed = false;
+                    }
+                    updateReadout();
+                });
+            }
+            updateReadout();
+        });
+
+        window.connect('close-request', () => {
+            cancellable.cancel();
+            for (const id of settingsIds)
+                settings.disconnect(id);
+            if (proxy) {
+                if (ownerId)
+                    proxy.disconnect(ownerId);
+                if (propsId)
+                    proxy.disconnect(propsId);
+                if (claimed) {
+                    claimed = false;
+                    try {
+                        proxy.call_sync('ReleaseLight', null, Gio.DBusCallFlags.NONE, 500, null);
+                    } catch {
+                        // Ignore on close
+                    }
+                }
+                proxy = null;
+            }
+            return false;
+        });
     }
 
     _makeStylePreviewCard(styleId, title, autoIcon, onSelect) {
@@ -993,7 +1391,7 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
         scale.connect('value-changed', () => commitDisplayVal(scale.get_value()));
         spin.connect('value-changed', () => commitDisplayVal(spin.get_value()));
 
-        settings.connect(`changed::${key}`, () => {
+        this._connectSetting(`changed::${key}`, () => {
             if (updating)
                 return;
             updating = true;
@@ -1038,7 +1436,7 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             box.append(btn);
         }
 
-        settings.connect(`changed::${key}`, () => {
+        this._connectSetting(`changed::${key}`, () => {
             const v = settings.get_string(key);
             const btn = buttons.get(v);
             if (btn && !btn.active)
@@ -1065,7 +1463,7 @@ export default class AutoBrightnessSyncPreferences extends ExtensionPreferences 
             shortcutLabel.accelerator = bindings[0] ?? '';
         };
         updateLabel();
-        settings.connect('changed::toggle-auto-brightness', updateLabel);
+        this._connectSetting('changed::toggle-auto-brightness', updateLabel);
 
         row.add_suffix(shortcutLabel);
 
